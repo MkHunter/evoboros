@@ -127,14 +127,21 @@ Keep context tight across sessions and transfer durable lessons across repositor
 # Recall a token-budgeted working brief (working capsule + ranked repo & global memories + open mistakes)
 evoboros memory recall --task "refactor auth" --files src/auth.py --max-tokens 1500
 
-# Store a deduplicated convention or cross-repo (--global) lesson
+# Hybrid SQLite FTS5 + file-path/tag search (use --format agent for compact JSON)
+evoboros memory search "pytest virtualenv" --files src/evoboros/cli.py
+
+# Save a deduplicated convention or cross-repo (--global) lesson
 evoboros memory add --title "Use uv run pytest" --content "Always run tests via uv run pytest." --tags python,pytest
+
+# Save a short-lived working capsule for session handoff
+evoboros memory working --goal "Harden auth flow" --files "src/auth.py" --next-step "Add regression test"
 
 # Incrementally mine learnings from Claude, Cursor, OpenCode, or Pi session transcripts
 evoboros memory ingest
 
 # Promote proven lessons to global ~/.evoboros/ or mark structurally enforced; compact decayed entries
 evoboros memory promote <id> --to-global
+evoboros memory promote <id> --to-structure tests/test_auth.py --resolve-mistake auth_timeout
 evoboros memory compact
 ```
 
@@ -159,6 +166,7 @@ flowchart TD
     Skills["Canonical Skills (.agents/skills/) & AGENTS.md"]
     Sync["evoboros sync (Symlinks, Hooks, Artificial Analysis MCP)"]
     Store["Meta-Harness Archive (.evoboros/traces + generations + experience)"]
+    Memory["Three-Tier Memory (JSONL + SQLite FTS5 + ~/.evoboros/ global)"]
     Triggers["Zero-Nozzle Trigger Detector"]
     Loop["Harness² Engine: Propose -> Probe (git worktree) -> Compose"]
     Rubric["Harvey-LAB Atomic Binary All-Pass Verifier"]
@@ -170,16 +178,33 @@ flowchart TD
     Sync --> Dev
     Setup --> Skills
     Setup --> Store
-    Dev -->|"Passive telemetry & evoboros run"| Store
+    Dev -->|"Passive hooks: telemetry & incremental transcript ingest"| Store
+    Dev -->|"Token-budgeted recall & transcript ingest"| Memory
+    Memory -->|"Top relevant repo + global memories"| Loop
     Store --> Triggers
     Triggers --> Loop
     Loop -->|"Agentic proposer reads raw logs & diffs"| Store
     Loop -->|"Interleaved A/B probes"| Rubric
     Rubric -->|"Strict All-Pass + VTH + Pareto check"| Loop
     Loop -->|"Promotes scripts/rubrics/skills + Experience"| Skills
+    Loop -->|"Distills lessons & resolves mistake classes"| Memory
     Intel --> UX
     Store --> UX
 ```
+
+### Three-Tier Memory Management
+
+Evoboros separates durable human-readable truth from derived search indexes so memory stays portable, fast, and bounded:
+
+| Tier / Store | Location | Role & Lifecycle |
+| --- | --- | --- |
+| **Working Capsules** | `.evoboros/memory/working/*.json` | Short-lived session handoff state (goal, active files, decisions, blockers, next step) |
+| **Repo Episodic & Semantic** | `.evoboros/memory/entries.jsonl` | Auto-deduplicated conventions, decisions, evolution lessons, and incrementally ingested transcript signals |
+| **Global Cross-Repo** | `~/.evoboros/memory/entries.jsonl` | Repo-agnostic lessons transferred across projects via `evoboros memory promote <id> --to-global` |
+| **Hybrid Search Index** | `.evoboros/memory/index.sqlite3` | Rebuildable stdlib SQLite FTS5 (BM25) index combining text score, file-path/tag boosts, and decayed confidence under `--max-tokens` |
+
+> [!TIP]
+> Running `evoboros memory compact` archives decayed or TTL-expired entries to `archive.jsonl` and compresses old raw trace logs beyond the retention window into `.tar.gz`, keeping recent traces uncompressed for Meta-Harness debugging while preventing unbounded growth.
 
 ### Structural Fix Hierarchy
 
@@ -206,7 +231,7 @@ Canonical skills live in `.agents/skills/<name>/SKILL.md` following the Agent Sk
 
 ## Built-In Skills Catalog
 
-Skills act as the conversational interface inside any harness—ask your agent *"how are my harness metrics trending?"*, *"recommend a SOTA model for planning"*, or *"set up evoboros in this repo"*:
+Skills act as the conversational interface inside any harness—ask your agent *"how are my harness metrics trending?"*, *"recall my recent context on auth"*, *"recommend a SOTA model for planning"*, or *"set up evoboros in this repo"*:
 
 | Category | Skills |
 | --- | --- |
@@ -226,10 +251,10 @@ Skills act as the conversational interface inside any harness—ask your agent *
 | `evoboros evolve [--force] [--promote branch-pr\|auto-promote]` | Run Harness² Propose → Probe → Compose evolution and distill Experience Library lessons |
 | `evoboros metrics [--explain] [--format markdown\|json]` | Display VTH sparklines, generation lineage, Pareto frontier, and model-swap table |
 | `evoboros explain [METRIC] [--value M=V] [--format agent]` | Concisely explain metrics, healthy/watch/action ranges, and structural levers |
-| `evoboros memory add\|search\|recall\|working\|ingest\|compact\|promote` | Manage three-tier repo + global memory with SQLite FTS5 search, decay, and transcript mining |
+| `evoboros memory add\|search\|recall\|working\|ingest\|compact\|promote\|list\|stats` | Manage three-tier repo + global memory with SQLite FTS5 search, decay, and transcript mining |
 | `evoboros models list\|recommend\|swap\|sync-aa\|import-aa` | Explore Artificial Analysis rankings and benchmark model swaps locally |
 | `evoboros report [--html PATH]` | Generate Markdown summary or single-file zero-dependency HTML dashboard |
-| `evoboros doctor` | Audit installed harness CLIs, symlink health, and rubric readiness |
+| `evoboros doctor` | Audit installed harness CLIs, symlink health, FTS5 memory store, and rubric readiness |
 
 ## Research Foundations
 
@@ -254,3 +279,8 @@ mistake_class_threshold = 2       # trigger when any error signature repeats N t
 throughput_regression_pct = 15.0  # trigger when rolling VTH drops > N% vs baseline
 min_probe_repeats = 2             # interleaved A/B repeats per benchmark-checklist
 ```
+
+Optional environment variables:
+- `AA_API_KEY` — Artificial Analysis REST API v2 key for `evoboros models sync-aa` (optional if using the hosted MCP server).
+- `EVOBOROS_HOME` — Override global cross-repo memory directory (defaults to `~/.evoboros`).
+- `EVOBOROS_HARNESS_CMD` — Custom headless command template for the `antigravity` / generic driver (e.g. `my-agent --model "{model}" "{prompt}"`).
