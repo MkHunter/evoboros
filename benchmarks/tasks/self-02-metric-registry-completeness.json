@@ -1,0 +1,16 @@
+{
+  "task_id": "self-02-metric-registry-completeness",
+  "title": "Verify evoboros explain --format agent emits valid structured metric JSON",
+  "prompt": "Run the Evoboros metric explainer in agent JSON format and verify all North Star and supporting metrics are present.",
+  "timeout_s": 60,
+  "checks": [
+    {
+      "id": "explain_agent_json",
+      "kind": "command",
+      "description": "evoboros explain --format agent returns valid JSON with vth and all_pass_rate",
+      "command": "python3 -c \"import json, subprocess, sys; out=subprocess.check_output([sys.executable, '-m', 'evoboros.cli', 'explain', '--format', 'agent'], text=True); data=json.loads(out); ids={m['id'] for m in data['metrics']}; assert {'vth','all_pass_rate','first_pass_rate','transferability_score','pareto_optimal'}.issubset(ids); print('OK', len(ids))\"",
+      "expected_exit_code": 0,
+      "pattern": "OK \\d+"
+    }
+  ]
+}

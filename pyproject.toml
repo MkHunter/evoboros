@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "evoboros"
+version = "0.1.0"
+description = "Evolving Uroboros — a highly opinionated, harness-agnostic, self-evolving developer agent harness."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Evoboros Contributors" }]
+keywords = [
+  "ai-agents",
+  "agent-harness",
+  "self-evolving",
+  "meta-harness",
+  "agent-skills",
+  "developer-tools",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+evoboros = "evoboros.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/evoboros"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

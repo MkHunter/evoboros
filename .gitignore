@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Evoboros local runtime state (machine-specific paths, raw traces, ephemeral worktrees)
+.evoboros/worktrees/
+.evoboros/cache/
+.evoboros/reports/
+.evoboros/traces/
+.evoboros/generations/
+.evoboros/experience/
+.evoboros/models/
+.evoboros/profile.json
+.evoboros/integration.json
+.evoboros/state.json
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo

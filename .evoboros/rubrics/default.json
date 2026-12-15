@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "repo_name": "evoboros",
+  "profile_hash": "7035de6661ec6261",
+  "strict_all_pass": true,
+  "checks": [
+    {
+      "id": "test_1",
+      "kind": "command",
+      "description": "Run discovered test command: uv run pytest",
+      "command": "uv run pytest",
+      "path": null,
+      "pattern": null,
+      "expected_exit_code": 0,
+      "required_min_matches": 1,
+      "timeout_s": 120,
+      "passed": false,
+      "exit_code": null,
+      "duration_s": 0.0,
+      "output_excerpt": "",
+      "grounded": true,
+      "grounding_note": "",
+      "kpi_name": "tests_pass",
+      "kpi_value": null
+    }
+  ]
+}

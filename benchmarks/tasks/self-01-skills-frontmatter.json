@@ -1,0 +1,16 @@
+{
+  "task_id": "self-01-skills-frontmatter",
+  "title": "Validate all canonical Agent Skills have valid YAML frontmatter",
+  "prompt": "Verify every canonical skill in .agents/skills/*/SKILL.md contains valid name and description frontmatter fields and stays concise.",
+  "timeout_s": 60,
+  "checks": [
+    {
+      "id": "skills_frontmatter_valid",
+      "kind": "command",
+      "description": "Every canonical SKILL.md parses with name and description",
+      "command": "python3 -c \"from pathlib import Path; skills=sorted(Path('.agents/skills').glob('*/SKILL.md')); assert len(skills)>=17, len(skills); [(_ for _ in ()).throw(AssertionError(p)) if ('name:' not in p.read_text() or 'description:' not in p.read_text()) else None for p in skills]; print(f'OK {len(skills)} skills')\"",
+      "expected_exit_code": 0,
+      "pattern": "OK \\d+ skills"
+    }
+  ]
+}

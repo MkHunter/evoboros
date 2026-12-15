@@ -1,0 +1,16 @@
+{
+  "task_id": "self-03-setup-dry-run",
+  "title": "Verify evoboros setup --dry-run discovers Python stack and harnesses cleanly",
+  "prompt": "Run evoboros setup --dry-run --format json on the repository and verify non-destructive stack and harness discovery.",
+  "timeout_s": 60,
+  "checks": [
+    {
+      "id": "setup_dry_run_json",
+      "kind": "command",
+      "description": "setup --dry-run discovers python language and returns dry_run=true",
+      "command": "python3 -c \"import json, subprocess, sys; out=subprocess.check_output([sys.executable, '-m', 'evoboros.cli', 'setup', '--dry-run', '--format', 'json'], text=True); data=json.loads(out); assert data['dry_run'] is True; assert 'python' in data['plan']['profile']['languages']; print('OK dry-run')\"",
+      "expected_exit_code": 0,
+      "pattern": "OK dry-run"
+    }
+  ]
+}
