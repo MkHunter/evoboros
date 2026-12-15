@@ -26,5 +26,6 @@ When a mistake occurs twice, eliminate it at the highest durable layer:
 
 - Verify suite: `uv run pytest`
 - Inspect metrics: `uv run evoboros metrics --explain`
+- Recall relevant memory: `uv run evoboros memory recall --task "<task>"`
 - Model recommendations & swaps: `uv run evoboros models recommend --role implementer`
 - Self-evolution loop: `uv run evoboros evolve`

@@ -26,6 +26,7 @@ Evoboros treats your coding harness—its skills, verification scripts, rubrics,
 - **Adapts to Your Existing Repo**: `evoboros setup` navigates your application stack, existing harnesses, CI/coverage/benchmark KPIs, and hook managers—mapping them into atomic binary rubrics without clobbering existing `AGENTS.md`, `CLAUDE.md`, custom skills, or hooks.
 - **Harness-Agnostic by Construction**: Canonical skills live in `.agents/skills/` and sync cleanly to `.claude/skills/`, `.opencode/skills/`, `.pi/skills/`, `.agent/skills/`, and `.cursor/skills/`.
 - **Model-Swap & Artificial Analysis Intelligence**: Combines live [Artificial Analysis](https://artificialanalysis.ai) benchmarks (hosted MCP or REST API v2) with empirical local swap runs so you can see how your harness behaves as new models release.
+- **Three-Tier Agent Memory (SQLite FTS5 + Cross-Repo Transfer)**: Stores repo-local (`.evoboros/memory/`) and global (`~/.evoboros/memory/`) memories in diffable JSONL with BM25 FTS5 retrieval, file-path boosts, confidence decay, automated transcript ingestion, and strict token-budget caps (`--max-tokens`).
 - **Concise Metric Explainers for Humans & Agents**: `evoboros explain` translates every metric and range (`HEALTHY` / `WATCH` / `ACTION`) into plain English or compact `--format agent` JSON.
 
 ## Installation
@@ -118,7 +119,26 @@ evoboros models recommend --role router
 evoboros models swap --harness claude --models claude-sonnet-4-6,claude-opus-4-6
 ```
 
-### 5. Let the Harness Evolve Itself
+### 5. Manage Three-Tier Agent Memory
+
+Keep context tight across sessions and transfer durable lessons across repositories without bloating prompts:
+
+```bash
+# Recall a token-budgeted working brief (working capsule + ranked repo & global memories + open mistakes)
+evoboros memory recall --task "refactor auth" --files src/auth.py --max-tokens 1500
+
+# Store a deduplicated convention or cross-repo (--global) lesson
+evoboros memory add --title "Use uv run pytest" --content "Always run tests via uv run pytest." --tags python,pytest
+
+# Incrementally mine learnings from Claude, Cursor, OpenCode, or Pi session transcripts
+evoboros memory ingest
+
+# Promote proven lessons to global ~/.evoboros/ or mark structurally enforced; compact decayed entries
+evoboros memory promote <id> --to-global
+evoboros memory compact
+```
+
+### 6. Let the Harness Evolve Itself
 
 Check whether any autonomous trigger fired (recurring mistake class $\ge 2$, task cadence, throughput drop $> 15\%$, stack drift, or untested model swap) and run a **Propose → Probe → Compose** cycle in isolated `git worktree` sandboxes:
 
@@ -190,7 +210,7 @@ Skills act as the conversational interface inside any harness—ask your agent *
 
 | Category | Skills |
 | --- | --- |
-| **Evoboros Interface** | `evoboros-setup`, `evoboros-adapt`, `evoboros-evolve`, `evoboros-metrics`, `evoboros-models` |
+| **Evoboros Interface** | `evoboros-setup`, `evoboros-adapt`, `evoboros-evolve`, `evoboros-metrics`, `evoboros-models`, `evoboros-memory` |
 | **Self-Improvement & Verification** | `correct`, `reflect`, `create-verification-skill`, `maintain-verification-skill`, `benchmark-checklist` |
 | **Day-to-Day Engineering** | `architect`, `blast-radius`, `tdd`, `sharpen`, `recall`, `unslop`, `engineering-principles` |
 
@@ -206,6 +226,7 @@ Skills act as the conversational interface inside any harness—ask your agent *
 | `evoboros evolve [--force] [--promote branch-pr\|auto-promote]` | Run Harness² Propose → Probe → Compose evolution and distill Experience Library lessons |
 | `evoboros metrics [--explain] [--format markdown\|json]` | Display VTH sparklines, generation lineage, Pareto frontier, and model-swap table |
 | `evoboros explain [METRIC] [--value M=V] [--format agent]` | Concisely explain metrics, healthy/watch/action ranges, and structural levers |
+| `evoboros memory add\|search\|recall\|working\|ingest\|compact\|promote` | Manage three-tier repo + global memory with SQLite FTS5 search, decay, and transcript mining |
 | `evoboros models list\|recommend\|swap\|sync-aa\|import-aa` | Explore Artificial Analysis rankings and benchmark model swaps locally |
 | `evoboros report [--html PATH]` | Generate Markdown summary or single-file zero-dependency HTML dashboard |
 | `evoboros doctor` | Audit installed harness CLIs, symlink health, and rubric readiness |

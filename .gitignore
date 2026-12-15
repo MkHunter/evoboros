@@ -19,6 +19,7 @@ venv/
 .evoboros/traces/
 .evoboros/generations/
 .evoboros/experience/
+.evoboros/memory/
 .evoboros/models/
 .evoboros/profile.json
 .evoboros/integration.json

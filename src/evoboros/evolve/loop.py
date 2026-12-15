@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -18,6 +19,8 @@ from evoboros.eval.runner import BenchmarkTask, load_benchmark_tasks, run_interl
 from evoboros.evolve.guardrails import check_mutation_guardrails, check_probe_integrity
 from evoboros.evolve.proposer import Proposal, run_proposer
 from evoboros.evolve.triggers import evaluate_triggers
+from evoboros.memory.index import MemoryIndex
+from evoboros.memory.store import MemoryStore
 
 
 def _promote_branch_pr(repo_root: Path, gen_id: str, diff_patch: str, hypothesis: str) -> str:
@@ -225,18 +228,48 @@ def run_evolution_cycle(
         f"all-pass {baseline_summary.all_pass_rate * 100:.1f}% -> {candidate_summary.all_pass_rate * 100:.1f}%. "
         f"Changed: {', '.join(guard.changed_files)}."
     )
-    store.append_experience(
-        ExperienceEntry(
-            id=f"exp-{uuid.uuid4().hex[:8]}",
-            created_at=utc_now_iso(),
-            kind=exp_kind,
-            mistake_class=signals[0].kind if signals else "manual",
-            evidence_trace_ids=[t.trace_id for t in candidate_traces],
-            lesson=lesson,
-            structural_layer=guard.mutation_layer,
-            confidence=0.85 if improved else 0.7,
-        )
+    exp_entry = ExperienceEntry(
+        id=f"exp-{uuid.uuid4().hex[:8]}",
+        created_at=utc_now_iso(),
+        kind=exp_kind,
+        mistake_class=signals[0].kind if signals else "manual",
+        evidence_trace_ids=[t.trace_id for t in candidate_traces],
+        lesson=lesson,
+        structural_layer=guard.mutation_layer,
+        confidence=0.85 if improved else 0.7,
     )
+    store.append_experience(exp_entry)
+
+    # Mirror into searchable MemoryStore and mark triggering mistake class resolved on promotion
+    mem_store = MemoryStore(root)
+    mem_store.upsert_entry(
+        title=f"{gen_id} ({guard.mutation_layer}): {proposal.hypothesis[:64]}",
+        content=lesson,
+        scope="repo",
+        tier="procedural" if improved else "semantic",
+        kind="lesson" if improved else "anti_pattern",
+        tags=[exp_kind, guard.mutation_layer, gen_id, "evolve"],
+        file_paths=guard.changed_files,
+        source="evolve",
+        source_ref=gen_id,
+        structural_layer=guard.mutation_layer,
+        confidence=0.88 if improved else 0.7,
+    )
+    MemoryIndex(mem_store).rebuild(include_global=True)
+
+    if improved and signals:
+        classes = store.load_mistake_classes()
+        changed_classes = False
+        for sig in signals:
+            top_sig = sig.details.get("top_signature")
+            if top_sig and top_sig in classes and not classes[top_sig].get("resolved_by"):
+                classes[top_sig]["resolved_by"] = gen_id
+                classes[top_sig]["resolved_at"] = utc_now_iso()
+                changed_classes = True
+        if changed_classes:
+            store.mistake_classes_file.write_text(
+                json.dumps(classes, indent=2) + "\n", encoding="utf-8"
+            )
 
     # Update state
     state = store.load_state()

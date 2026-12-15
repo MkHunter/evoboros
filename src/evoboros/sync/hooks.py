@@ -11,6 +11,7 @@ HOOK_MARKER = "# evoboros-telemetry-hook"
 POST_COMMIT_SNIPPET = f"""{HOOK_MARKER}
 if command -v evoboros >/dev/null 2>&1; then
   evoboros triggers --quiet >/dev/null 2>&1 || true
+  evoboros memory ingest --quiet >/dev/null 2>&1 || true
 fi
 """
 
@@ -49,7 +50,7 @@ def install_telemetry_hooks(repo_root: Path) -> dict[str, Any]:
                 data = {}
         hooks = data.setdefault("hooks", {})
         stop_hooks = hooks.setdefault("Stop", [])
-        cmd_str = "evoboros triggers --quiet || true"
+        cmd_str = "evoboros triggers --quiet && evoboros memory ingest --quiet || true"
         already = any(
             isinstance(item, dict) and cmd_str in json.dumps(item)
             for item in stop_hooks
@@ -80,7 +81,7 @@ def install_telemetry_hooks(repo_root: Path) -> dict[str, Any]:
         _ = version
         hooks_map = data.setdefault("hooks", {})
         stop_list = hooks_map.setdefault("stop", [])
-        entry = {"command": "evoboros triggers --quiet || true"}
+        entry = {"command": "evoboros triggers --quiet && evoboros memory ingest --quiet || true"}
         if entry not in stop_list:
             stop_list.append(entry)
             hooks_json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

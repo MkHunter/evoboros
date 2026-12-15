@@ -29,6 +29,17 @@ from evoboros.intel.artificial_analysis import (
     save_aa_cache,
 )
 from evoboros.intel.recommender import ROLE_PROFILES, recommend_models
+from evoboros.memory.index import MemoryIndex
+from evoboros.memory.ingest import ingest_transcripts
+from evoboros.memory.lifecycle import (
+    build_recall_capsule,
+    compact_memory,
+    memory_stats,
+    promote_memory,
+    sync_experience_to_memory,
+)
+from evoboros.memory.models import VALID_KINDS, VALID_TIERS, WorkingCapsule
+from evoboros.memory.store import MemoryStore
 from evoboros.report.html import render_html_dashboard
 from evoboros.report.terminal import render_explain, render_metrics_report
 from evoboros.sync.adapters import check_sync_health, sync_repo
@@ -412,11 +423,206 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_memory(args: argparse.Namespace) -> int:
+    repo = _resolve_repo(args)
+    action = args.memory_action
+    store = MemoryStore(repo)
+    index = MemoryIndex(store)
+
+    if action == "add":
+        scope = "global" if args.global_scope else "repo"
+        tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+        files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
+        entry, op = store.upsert_entry(
+            title=args.title,
+            content=args.content,
+            scope=scope,
+            tier=args.tier,
+            kind=args.kind,
+            tags=tags,
+            file_paths=files,
+            confidence=args.confidence,
+            ttl_days=args.ttl_days,
+        )
+        index.rebuild(include_global=True)
+        if args.format == "json":
+            print(json.dumps({"action": op, "entry": entry.to_dict()}, indent=2))
+            return 0
+        print(f"Memory {op}: `{entry.id}` ({entry.scope}/{entry.tier}/{entry.kind}) — {entry.title}")
+        return 0
+
+    if action == "working":
+        files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
+        decisions = [d.strip() for d in (args.decisions or "").split(";") if d.strip()]
+        blockers = [b.strip() for b in (args.blockers or "").split(";") if b.strip()]
+        capsule = WorkingCapsule(
+            session_id=args.session,
+            goal=args.goal,
+            active_files=files,
+            decisions=decisions,
+            blockers=blockers,
+            next_step=args.next_step or "",
+        )
+        path = store.save_working_capsule(capsule)
+        if args.format == "json":
+            print(json.dumps({"path": str(path), "capsule": capsule.to_dict()}, indent=2))
+            return 0
+        print(f"Saved working capsule `{capsule.session_id}` -> {path}")
+        return 0
+
+    if action == "search":
+        files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
+        tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+        results = index.search(
+            query=args.query or "",
+            file_paths=files or None,
+            tags=tags or None,
+            include_global=not args.repo_only,
+            limit=args.limit,
+            max_tokens=args.max_tokens,
+        )
+        if args.format in ("json", "agent"):
+            print(json.dumps({"query": args.query, "count": len(results), "results": results}, indent=2))
+            return 0
+        if not results:
+            print("No matching memories found.")
+            return 0
+        for item in results:
+            e = item["entry"]
+            print(
+                f"- `{e['id']}` [{e['scope']}/{e['kind']}] (score={item['score']:.2f}, conf={item['effective_confidence']:.2f}) "
+                f"**{e['title']}** — {e['content']}"
+            )
+        return 0
+
+    if action == "recall":
+        files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
+        tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+        capsule = build_recall_capsule(
+            repo,
+            task=args.task or "",
+            file_paths=files or None,
+            tags=tags or None,
+            max_tokens=args.max_tokens,
+            limit=args.limit,
+            include_global=not args.repo_only,
+        )
+        if args.format in ("json", "agent"):
+            print(json.dumps(capsule, indent=2))
+            return 0
+        print(
+            f"# Memory Recall — {capsule['repo']} "
+            f"(~{capsule['estimated_tokens']}/{capsule['max_tokens']} tok)"
+        )
+        if capsule["working_capsule"]:
+            wc = capsule["working_capsule"]
+            print(f"\n## Working Capsule (`{wc['session_id']}`)")
+            print(f"- **Goal**: {wc['goal']}")
+            if wc.get("next_step"):
+                print(f"- **Next step**: {wc['next_step']}")
+            if wc.get("blockers"):
+                print(f"- **Blockers**: {'; '.join(wc['blockers'])}")
+        print("\n## Retrieved Memories")
+        if capsule["memories"]:
+            for m in capsule["memories"]:
+                e = m["entry"]
+                print(f"- `{e['id']}` [{e['scope']}/{e['kind']}] **{e['title']}**: {e['content']}")
+        else:
+            print("- None matched.")
+        if capsule["open_mistake_classes"]:
+            print("\n## Open Recurring Mistake Classes")
+            for mc in capsule["open_mistake_classes"]:
+                print(f"- `{mc['signature']}` ({mc['count']}x)")
+        return 0
+
+    if action == "ingest":
+        exp_sync = sync_experience_to_memory(repo)
+        res = ingest_transcripts(
+            repo,
+            transcript_path=Path(args.transcript) if args.transcript else None,
+            harness=args.harness,
+        )
+        payload = {"transcript_ingest": res, "experience_sync": exp_sync}
+        if args.quiet:
+            return 0
+        if args.format == "json":
+            print(json.dumps(payload, indent=2))
+            return 0
+        print(
+            f"Memory ingest complete: scanned {res['files_scanned']} transcript(s) "
+            f"(+{res['created']} new, {res['deduplicated']} deduped); "
+            f"experience synced (+{exp_sync['created']} new)."
+        )
+        return 0
+
+    if action == "compact":
+        res = compact_memory(
+            repo,
+            min_confidence=args.min_confidence,
+            max_raw_logs=args.max_raw_logs,
+            dry_run=args.dry_run,
+            include_global=args.include_global,
+        )
+        if args.format == "json":
+            print(json.dumps(res, indent=2))
+            return 0
+        prefix = "[DRY RUN] " if res["dry_run"] else ""
+        print(
+            f"{prefix}Compacted memory: archived={res['archived_memory_count']}, "
+            f"active={res['active_remaining']}, compressed_raw_logs={res['compressed_raw_logs']}"
+        )
+        return 0
+
+    if action == "promote":
+        try:
+            res = promote_memory(
+                repo,
+                args.memory_id,
+                to_global=args.to_global,
+                to_structure_ref=args.to_structure,
+                resolve_mistake_class=args.resolve_mistake,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(res, indent=2))
+            return 0
+        print(f"Promoted `{res['memory_id']}`: {', '.join(res['actions']) or 'no-op'}")
+        return 0
+
+    if action == "list":
+        status = None if args.status == "all" else args.status
+        entries = store.load_entries(scope=args.scope, status=status)
+        if args.format == "json":
+            print(json.dumps([e.to_dict() for e in entries], indent=2))
+            return 0
+        if not entries:
+            print("No memory entries stored.")
+            return 0
+        for e in entries:
+            print(f"- `{e.id}` [{e.scope}/{e.tier}/{e.kind}] ({e.status}, conf={e.confidence:.2f}) {e.title}")
+        return 0
+
+    if action == "stats":
+        st = memory_stats(repo)
+        if args.format == "json":
+            print(json.dumps(st, indent=2))
+            return 0
+        print("Evoboros Memory Stats:")
+        for k, v in st.items():
+            print(f"  {k}: {v}")
+        return 0
+
+    return 2
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     repo = _resolve_repo(args)
     store = EvoborosStore(repo)
     drivers = detect_installed_drivers()
     sync_health = check_sync_health(repo)
+    mem_health = memory_stats(repo)
     rubric_ok = (store.rubrics_dir / "default.json").exists()
     profile_ok = store.profile_file.exists()
     report: dict[str, Any] = {
@@ -426,6 +632,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "default_rubric_present": rubric_ok,
         "installed_drivers": drivers,
         "sync_health": sync_health,
+        "memory_health": mem_health,
     }
     if args.format == "json":
         print(json.dumps(report, indent=2))
@@ -434,6 +641,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  Initialized:    {report['evoboros_initialized']}")
     print(f"  Repo profile:   {profile_ok}")
     print(f"  Default rubric: {rubric_ok}")
+    print(
+        f"  Memory store:   repo={mem_health['repo_active']} active, "
+        f"global={mem_health['global_active']} active, FTS5={'OK' if mem_health['fts5_supported'] else 'fallback'}"
+    )
     print("  Installed harness drivers:")
     for d in drivers:
         status = f"installed ({d['version']})" if d["installed"] else "not found"
@@ -578,6 +789,78 @@ def build_parser() -> argparse.ArgumentParser:
     p_mswap.add_argument("--tasks", default=None)
     p_mswap.add_argument("--format", choices=["text", "json"], default="text")
     p_mod.set_defaults(func=_cmd_models)
+
+    # memory
+    p_mem = sub.add_parser("memory", help="Three-tier agent memory (FTS5 search, recall, compaction, ingest, global promotion).")
+    mem_sub = p_mem.add_subparsers(dest="memory_action", required=True)
+
+    p_madd = mem_sub.add_parser("add", help="Add or deduplicate a durable memory entry.")
+    p_madd.add_argument("--title", required=True)
+    p_madd.add_argument("--content", required=True)
+    p_madd.add_argument("--tier", choices=list(VALID_TIERS), default="semantic")
+    p_madd.add_argument("--kind", choices=list(VALID_KINDS), default="lesson")
+    p_madd.add_argument("--tags", default="")
+    p_madd.add_argument("--files", default="")
+    p_madd.add_argument("--confidence", type=float, default=0.8)
+    p_madd.add_argument("--ttl-days", type=int, default=None)
+    p_madd.add_argument("--global", dest="global_scope", action="store_true", help="Store in ~/.evoboros/ cross-repo memory.")
+    p_madd.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_mwork = mem_sub.add_parser("working", help="Save a short-lived working context capsule for session handoff.")
+    p_mwork.add_argument("--session", default="default")
+    p_mwork.add_argument("--goal", required=True)
+    p_mwork.add_argument("--files", default="")
+    p_mwork.add_argument("--decisions", default="", help="Semicolon-separated decisions.")
+    p_mwork.add_argument("--blockers", default="", help="Semicolon-separated blockers.")
+    p_mwork.add_argument("--next-step", default="")
+    p_mwork.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_msearch = mem_sub.add_parser("search", help="Hybrid SQLite FTS5 + path/tag memory search.")
+    p_msearch.add_argument("query", nargs="?", default="")
+    p_msearch.add_argument("--files", default="")
+    p_msearch.add_argument("--tags", default="")
+    p_msearch.add_argument("--limit", type=int, default=8)
+    p_msearch.add_argument("--max-tokens", type=int, default=1500)
+    p_msearch.add_argument("--repo-only", action="store_true")
+    p_msearch.add_argument("--format", choices=["text", "markdown", "agent", "json"], default="text")
+
+    p_mrecall = mem_sub.add_parser("recall", help="Build a token-budgeted recall capsule (working + ranked memories + mistakes).")
+    p_mrecall.add_argument("--task", default="")
+    p_mrecall.add_argument("--files", default="")
+    p_mrecall.add_argument("--tags", default="")
+    p_mrecall.add_argument("--limit", type=int, default=8)
+    p_mrecall.add_argument("--max-tokens", type=int, default=1500)
+    p_mrecall.add_argument("--repo-only", action="store_true")
+    p_mrecall.add_argument("--format", choices=["markdown", "agent", "json"], default="markdown")
+
+    p_mingest = mem_sub.add_parser("ingest", help="Incrementally mine durable learnings from harness session transcripts.")
+    p_mingest.add_argument("--transcript", default=None, help="Explicit transcript file path.")
+    p_mingest.add_argument("--harness", choices=["auto", "claude", "cursor", "opencode", "pi", "antigravity"], default="auto")
+    p_mingest.add_argument("--quiet", action="store_true")
+    p_mingest.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_mcomp = mem_sub.add_parser("compact", help="Archive decayed/expired memories and compress old raw trace logs.")
+    p_mcomp.add_argument("--min-confidence", type=float, default=0.25)
+    p_mcomp.add_argument("--max-raw-logs", type=int, default=200)
+    p_mcomp.add_argument("--include-global", action="store_true")
+    p_mcomp.add_argument("--dry-run", action="store_true")
+    p_mcomp.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_mprom = mem_sub.add_parser("promote", help="Promote a memory to global ~/.evoboros/ or mark it structurally enforced.")
+    p_mprom.add_argument("memory_id")
+    p_mprom.add_argument("--to-global", action="store_true")
+    p_mprom.add_argument("--to-structure", default=None, help="File/rule/test reference enforcing this memory.")
+    p_mprom.add_argument("--resolve-mistake", default=None, help="Mistake class signature resolved by this promotion.")
+    p_mprom.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_mlist_m = mem_sub.add_parser("list", help="List stored memories.")
+    p_mlist_m.add_argument("--scope", choices=["repo", "global", "all"], default="repo")
+    p_mlist_m.add_argument("--status", choices=["active", "archived", "promoted_to_structure", "all"], default="active")
+    p_mlist_m.add_argument("--format", choices=["text", "json"], default="text")
+
+    p_mstats = mem_sub.add_parser("stats", help="Show memory store counts and FTS5 index status.")
+    p_mstats.add_argument("--format", choices=["text", "json"], default="text")
+    p_mem.set_defaults(func=_cmd_memory)
 
     # report
     p_rep = sub.add_parser("report", help="Generate Markdown report or self-contained HTML dashboard.")

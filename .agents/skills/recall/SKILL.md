@@ -1,22 +1,28 @@
 ---
 name: recall
-description: "Reconstruct recent working context from git history, Evoboros traces, Experience Library, and local agent transcripts across harnesses, returning a tight current-state brief. Use when resuming work or catching up."
+description: "Reconstruct recent working context from Evoboros memory capsules, SQLite FTS5 memory store, git history, traces, and local harness transcripts, returning a tight current-state brief. Use when resuming work or catching up."
 ---
 
 # Recall
 
-Rebuild working context quickly before touching code. Read only what is in scope, then stop.
+Rebuild working context quickly within a strict token budget before touching code. Read only what is in scope, then stop.
 
-## Sources to Check
+## Workflow
 
-1. **Shared repository record**: `git status`, `git log -n 10 --oneline`, open branches, recent commits/reverts.
-2. **Evoboros telemetry**: `.evoboros/state.json`, recent entries in `.evoboros/traces/index.jsonl`, `.evoboros/experience/lessons.jsonl`, and `.evoboros/experience/mistake_classes.json`.
-3. **Harness transcripts** *(when relevant to the active harness)*:
-   - Claude Code / Cursor / OpenCode / Pi / Antigravity local session logs.
+1. **Pull a token-budgeted Evoboros recall capsule first**:
+   ```bash
+   evoboros memory recall --task "<topic>" --max-tokens 1500
+   ```
+2. **Check shared repository state**: `git status`, `git log -n 10 --oneline`, active branches, and recent reverts.
+3. **Inspect raw telemetry only if needed**: `.evoboros/state.json`, recent `.evoboros/traces/index.jsonl`, and `.evoboros/experience/mistake_classes.json`.
+4. **Optionally ingest fresh harness transcripts** if resuming from another harness (`claude`, `cursor`, `opencode`, `pi`, `antigravity`):
+   ```bash
+   evoboros memory ingest
+   ```
 
 ## Output Capsule
 
 Return a concise brief:
-- **Where things stand**: Active branch, active generation, latest passing/failing checks.
-- **Open issues / mistake classes**: Anything blocking or repeating.
+- **Where things stand**: Active branch, active generation, latest working capsule, and passing/failing checks.
+- **Relevant memories & open mistake classes**: Top retrieved constraints.
 - **Next concrete action**: The single next verifiable step.

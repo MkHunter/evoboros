@@ -8,6 +8,7 @@ import uuid
 from evoboros.core.store import EvoborosStore
 from evoboros.drivers.base import HarnessDriver
 from evoboros.eval.runner import _cleanup_worktree, _create_isolated_worktree
+from evoboros.memory.lifecycle import build_recall_capsule
 
 
 @dataclass
@@ -20,6 +21,13 @@ class Proposal:
 def build_proposer_prompt(repo_root: Path, trigger_reason: str) -> str:
     """Build a Meta-Harness filesystem-grounded prompt for an agentic proposer."""
     store = EvoborosStore(repo_root)
+    capsule = build_recall_capsule(repo_root, task=trigger_reason, max_tokens=800, limit=5)
+    mem_lines = [
+        f"- [{m['entry']['scope']}/{m['entry']['kind']}] {m['entry']['title']}: {m['entry']['content']}"
+        for m in capsule.get("memories", [])
+    ]
+    mem_section = "\n".join(mem_lines) if mem_lines else "- (No relevant memories indexed yet.)"
+
     return f"""You are the Evoboros Meta-Harness Proposer (Harness² + Meta-Harness).
 
 ## Goal
@@ -28,11 +36,15 @@ Improve Verified Tasks per Hour (`VTH`) without regressing strict binary all-pas
 ## Trigger
 {trigger_reason}
 
+## Retrieved Relevant Memories (Repo + Global, Token-Budgeted)
+{mem_section}
+
 ## Uncompressed Filesystem Evidence (inspect directly with grep/cat/read)
 - Trace stream: `{store.traces_index}`
 - Raw execution logs: `{store.raw_traces_dir}/`
 - Prior generations & diffs: `{store.generations_dir}/`
 - Experience library: `{store.lessons_file}`
+- Memory store: `{repo_root / '.evoboros' / 'memory' / 'entries.jsonl'}`
 - Recurring mistake classes: `{store.mistake_classes_file}`
 - Repo profile: `{store.profile_file}`
 - Active rubric: `{store.rubrics_dir}/default.json`
